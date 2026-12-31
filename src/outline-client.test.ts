@@ -52,7 +52,7 @@ describe('OutlineClient', () => {
     });
   });
 
-  it('omits timeout when it is not configured or not positive', () => {
+  it('applies default 30s timeout when it is not configured or not positive', () => {
     createPostMock();
 
     new OutlineClient({ apiKey: 'test-key', baseUrl: 'https://outline.example', timeoutMs: 0 });
@@ -63,6 +63,7 @@ describe('OutlineClient', () => {
         Authorization: 'Bearer test-key',
         'Content-Type': 'application/json',
       },
+      timeout: 30000,
     });
   });
 

@@ -31,7 +31,7 @@ Casos de uso típicos:
 
 ## Requisitos
 
-- Node.js `>=18`.
+- Node.js `>=22` (CI corre en Node 24).
 - Una instancia de Outline accesible por URL.
 - Un token de API de Outline con permisos suficientes para las operaciones que quieras usar.
 
@@ -76,7 +76,7 @@ npm run watch
 
 ## Configuración
 
-El servidor lee la configuración desde variables de entorno:
+El servidor lee la configuración desde variables de entorno (ver plantilla `env.example` en la raíz):
 
 ```bash
 OUTLINE_BASE_URL=https://tu-instancia-outline.com

@@ -2,6 +2,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
@@ -23,6 +24,8 @@ export interface HttpTransportConfig {
   httpHost: string;
   httpPort: number;
   httpPath: string;
+  httpAuthToken?: string;
+  allowedHosts?: string[];
 }
 
 function toTextContent(data: unknown) {
@@ -294,12 +297,34 @@ export async function runStdioServer(server: McpServer) {
   console.error('Outline MCP Server running on stdio');
 }
 
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+
+function safeTokenEqual(provided: string, expected: string): boolean {
+  const a = createHash('sha256').update(provided).digest();
+  const b = createHash('sha256').update(expected).digest();
+  return timingSafeEqual(a, b);
+}
+
 export async function startHttpServer(server: McpServer, config: HttpTransportConfig): Promise<HttpServer> {
+  const authToken = config.httpAuthToken?.trim() || process.env.MCP_HTTP_AUTH_TOKEN?.trim() || '';
+  if (!LOOPBACK_HOSTS.has(config.httpHost) && !authToken) {
+    throw new Error('MCP_HTTP_AUTH_TOKEN is required when MCP_HTTP_HOST is not loopback');
+  }
+  const envAllowedHosts = (process.env.MCP_HTTP_ALLOWED_HOSTS ?? '')
+    .split(',')
+    .map((h) => h.trim().toLowerCase())
+    .filter(Boolean);
+  const allowedHosts = new Set([
+    ...LOOPBACK_HOSTS,
+    config.httpHost.toLowerCase(),
+    ...(config.allowedHosts ?? []).map((h) => h.toLowerCase()),
+    ...envAllowedHosts,
+  ]);
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
   await server.connect(transport);
 
   const httpServer = createServer((req, res) => {
-    handleHttpTransportRequest(req, res, config.httpPath, transport).catch((error: unknown) => {
+    handleHttpTransportRequest(req, res, config.httpPath, transport, { authToken, allowedHosts }).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : 'Unknown HTTP transport error';
       console.error('HTTP transport error:', message);
 
@@ -327,9 +352,50 @@ export async function handleHttpTransportRequest(
   req: IncomingMessage,
   res: ServerResponse,
   httpPath: string,
-  transport: StreamableHTTPServerTransport
+  transport: StreamableHTTPServerTransport,
+  security?: { authToken?: string; allowedHosts?: Set<string> }
 ) {
-  const requestUrl = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+  let requestUrl: URL;
+  try {
+    requestUrl = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+  } catch {
+    res.writeHead(400, { 'content-type': 'text/plain' });
+    res.end('Bad request');
+    return;
+  }
+
+  const allowedHosts = security?.allowedHosts;
+  if (allowedHosts && !allowedHosts.has(requestUrl.hostname.toLowerCase())) {
+    res.writeHead(403, { 'content-type': 'text/plain' });
+    res.end('Forbidden host');
+    return;
+  }
+
+  const origin = req.headers.origin;
+  if (origin && allowedHosts) {
+    try {
+      const originHost = new URL(origin).hostname.toLowerCase();
+      if (!allowedHosts.has(originHost)) {
+        res.writeHead(403, { 'content-type': 'text/plain' });
+        res.end('Forbidden origin');
+        return;
+      }
+    } catch {
+      res.writeHead(403, { 'content-type': 'text/plain' });
+      res.end('Forbidden origin');
+      return;
+    }
+  }
+
+  const authToken = security?.authToken;
+  if (authToken) {
+    const authHeader = req.headers.authorization;
+    if (!authHeader?.startsWith('Bearer ') || !safeTokenEqual(authHeader.slice(7).trim(), authToken)) {
+      res.writeHead(401, { 'content-type': 'text/plain' });
+      res.end('Unauthorized');
+      return;
+    }
+  }
 
   if (requestUrl.pathname !== httpPath) {
     res.writeHead(404, { 'content-type': 'text/plain' });

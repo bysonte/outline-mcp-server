@@ -1,6 +1,7 @@
 import axios, { AxiosError, AxiosInstance } from 'axios';
 import type { OutlineCollection, OutlineDocument, OutlineListResponse, OutlineSearchResult } from './outline-types.js';
 
+const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_RETRIES = 2;
 const DEFAULT_RETRY_BASE_DELAY_MS = 100;
 const TEMPORARY_STATUS_CODES = new Set([429, 500, 502, 503, 504]);
@@ -42,7 +43,7 @@ export class OutlineClient {
         Authorization: `Bearer ${config.apiKey}`,
         'Content-Type': 'application/json',
       },
-      ...(config.timeoutMs !== undefined && config.timeoutMs > 0 ? { timeout: config.timeoutMs } : {}),
+      timeout: config.timeoutMs !== undefined && config.timeoutMs > 0 ? config.timeoutMs : DEFAULT_TIMEOUT_MS,
     };
 
     this.api = axios.create(axiosConfig);
