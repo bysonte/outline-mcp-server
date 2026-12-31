@@ -213,4 +213,21 @@ describe('OutlineClient', () => {
     await expect(client.getDocument('doc-1')).rejects.toThrow('plain failure');
     await expect(client.getDocument('doc-1')).rejects.toThrow('Unknown Outline API error');
   });
+
+  it('caches the first working endpoint and skips 404 probes on subsequent calls', async () => {
+    const post = createPostMock();
+    post
+      .mockRejectedValueOnce(outlineError(404))
+      .mockResolvedValueOnce({ data: { data: { id: 'doc-1' } } })
+      .mockResolvedValueOnce({ data: { data: { id: 'doc-2' } } });
+    const client = new OutlineClient({ apiKey: 'test-key', baseUrl: 'https://outline.example', maxRetries: 0 });
+
+    await expect(client.getDocument('doc-1')).resolves.toEqual({ id: 'doc-1' });
+    await expect(client.getDocument('doc-2')).resolves.toEqual({ id: 'doc-2' });
+
+    expect(post).toHaveBeenCalledTimes(3);
+    expect(post).toHaveBeenNthCalledWith(1, '/api/documents.info', { id: 'doc-1' });
+    expect(post).toHaveBeenNthCalledWith(2, '/api/documents/info', { id: 'doc-1' });
+    expect(post).toHaveBeenNthCalledWith(3, '/api/documents/info', { id: 'doc-2' });
+  });
 });

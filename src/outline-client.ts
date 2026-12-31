@@ -35,6 +35,7 @@ export class OutlineClient {
   private readonly api: AxiosInstance;
   private readonly maxRetries: number;
   private readonly retryBaseDelayMs: number;
+  private readonly resolvedEndpoints = new Map<string, string>();
 
   constructor(config: OutlineConfig) {
     const axiosConfig = {
@@ -121,13 +122,23 @@ export class OutlineClient {
   }
 
   private async postFirst<T>(endpoints: string[], payload: JsonPayload): Promise<T> {
-    for (const [index, endpoint] of endpoints.entries()) {
+    const cacheKey = endpoints[0];
+    const cached = this.resolvedEndpoints.get(cacheKey);
+    const orderedEndpoints = cached
+      ? [cached, ...endpoints.filter((endpoint) => endpoint !== cached)]
+      : endpoints;
+
+    for (const [index, endpoint] of orderedEndpoints.entries()) {
       for (let attempt = 0; attempt <= this.maxRetries; attempt += 1) {
         try {
           const response = await this.api.post(endpoint, payload);
+          this.resolvedEndpoints.set(cacheKey, endpoint);
           return this.extractData<T>(response.data);
         } catch (error) {
-          if (this.shouldTryNextEndpoint(error, endpoints, index)) {
+          if (this.shouldTryNextEndpoint(error, orderedEndpoints, index)) {
+            if (endpoint === cached) {
+              this.resolvedEndpoints.delete(cacheKey);
+            }
             break;
           }
 
